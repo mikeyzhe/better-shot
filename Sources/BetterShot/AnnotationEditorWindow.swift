@@ -35,6 +35,11 @@ struct AnnotationEditorWindow: View {
     @State private var saveFlash = false
     @State private var isCopying = false
     @State private var copyFlash = false
+    /// Re-copy the render after every edit (capture-opened editors). Set via
+    /// `autoCopyNextEditor` before opening; consumed by `init`.
+    static var autoCopyNextEditor = false
+    @State private var autoCopyEdits = false
+    @State private var autoCopyTask: Task<Void, Never>?
     @State private var uploadPhase: AnnotationUploadPhase = .idle
     @State private var lastUploadOptions: CloudUploadOptions?
     @State private var closeGuard = EditorCloseGuard()
@@ -44,6 +49,13 @@ struct AnnotationEditorWindow: View {
     init(url: Binding<URL?>, model: AnnotationEditorModel? = nil) {
         _url = url
         _model = State(initialValue: model ?? AnnotationEditorModel())
+        _autoCopyEdits = State(initialValue: Self.consumeAutoCopyRequest())
+    }
+
+    /// Takes a pending auto-copy request left by the opener, clearing the slot.
+    private static func consumeAutoCopyRequest() -> Bool {
+        defer { autoCopyNextEditor = false }
+        return autoCopyNextEditor
     }
 
     var body: some View {
@@ -115,6 +127,7 @@ struct AnnotationEditorWindow: View {
                 closeGuard.detach()
                 model.releaseEditorResources()
                 AnnotationEditorActivationPolicy.leave(restorePreview: true)
+                autoCopyTask?.cancel()
             }
             .onWindowChange { window in
                 configureCloseGuard()
@@ -123,14 +136,17 @@ struct AnnotationEditorWindow: View {
             }
             .onChange(of: model.revision) { _, _ in
                 closeGuard.refreshDocumentEdited()
+                scheduleAutoCopy()
             }
             .onChange(of: model.backgroundSettings) { _, _ in
                 closeGuard.refreshDocumentEdited()
+                scheduleAutoCopy()
             }
             .onChange(of: model.baseImageURL) { _, _ in
                 // Cropping replaces the base image rather than touching the
                 // engine, so it never bumps `revision`.
                 closeGuard.refreshDocumentEdited()
+                scheduleAutoCopy()
             }
             .background(EditorShortcutHandler(scope: .image, intercept: { event in
                 guard model.isCropping else { return false }
@@ -379,7 +395,7 @@ struct AnnotationEditorWindow: View {
                     .disabled(model.previewImage == nil || model.imageSize == .zero || uploadPhase.isUploading || isExporting)
                 }
 
-                Button(action: copyToClipboard) {
+                Button(action: { copyToClipboard() }) {
                     if isCopying {
                         ProgressView().controlSize(.small)
                     } else if copyFlash {
@@ -538,7 +554,7 @@ struct AnnotationEditorWindow: View {
     /// The clipboard route out of the editor: renders the current edits and hands
     /// them straight to the pasteboard, so a screenshot meant for a chat message
     /// costs no save panel and leaves no file to hunt down afterwards.
-    private func copyToClipboard() {
+    private func copyToClipboard(silent: Bool = false) {
         clearInspectorFocus()
         guard let sourceURL = model.sourceURL, !isCopying, !isExporting else { return }
         let baseURL = model.baseImageURL ?? sourceURL
@@ -555,10 +571,24 @@ struct AnnotationEditorWindow: View {
                 // The clipboard helper keeps a private snapshot for terminals
                 // and apps that paste files, independent of future edits or Save.
                 try ScreenshotFileActions.copyPNGToClipboard(from: renderedURL, of: sourceURL)
-                flashCopyConfirmation()
+                if !silent {
+                    flashCopyConfirmation()
+                }
             } catch {
                 model.errorMessage = "Failed to copy annotation: \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// Debounced, silent re-copy of the render after each edit. Enabled for
+    /// capture-opened editors via `autoCopyNextEditor`.
+    private func scheduleAutoCopy() {
+        guard autoCopyEdits else { return }
+        autoCopyTask?.cancel()
+        autoCopyTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+            copyToClipboard(silent: true)
         }
     }
 

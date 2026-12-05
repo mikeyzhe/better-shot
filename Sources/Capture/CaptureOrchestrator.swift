@@ -231,6 +231,8 @@ final class CaptureOrchestrator {
             PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen)
             PreviewOverlay.shared.remove(displayURL)
         } else if action == .regionEdit || (AppPreferences.openEditorAfterCapture && action != .regionCopy) {
+            // Capture-opened editors re-copy the render after every edit.
+            AnnotationEditorWindow.autoCopyNextEditor = true
             PreviewOverlay.shared.openAnnotateEditor(for: displayURL)
         }
     }

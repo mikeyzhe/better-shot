@@ -19,8 +19,9 @@ enum FileNamingCheck {
         checkKind(date: date)
         checkCounterSpending()
         checkUniqueURL()
+        checkHost(context: context)
 
-        print("file naming: 10 groups checked")
+        print("file naming: 11 groups checked")
     }
 
     /// Two captures can render the same name; the second must not overwrite the first.
@@ -203,5 +204,26 @@ enum FileNamingCheck {
         let clip = ScreenshotFileNaming.Context(date: date, kind: .recording)
         assert(ScreenshotFileNaming.render("{kind}", context: shot) == "Screenshot", "{kind} names a screenshot")
         assert(ScreenshotFileNaming.render("{kind}", context: clip) == "Recording", "{kind} names a recording")
+    }
+
+    /// `{host}` resolves to this machine's short name, safe for a file name,
+    /// so one template names captures per machine. The value depends on the
+    /// machine, so pin its properties, not the string.
+    private static func checkHost(context: ScreenshotFileNaming.Context) {
+        let host = ScreenshotFileNaming.render("{host}", context: context)
+        assert(!host.isEmpty, "{host} must resolve to something")
+        assert(host == host.lowercased(), "{host} must be lowercase, got \(host)")
+        assert(host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil, "{host} must carry no whitespace, got \(host)")
+        let illegal = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        assert(host.unicodeScalars.allSatisfy { !illegal.contains($0) }, "{host} must carry nothing illegal, got \(host)")
+        assert(!host.hasPrefix(".") && !host.hasSuffix("."), "{host} must not hide or trail dots, got \(host)")
+
+        // The pattern that motivated the token: host, compact date, compact time.
+        let name = ScreenshotFileNaming.fileName(
+            template: "{host}-{date:yyyyMMdd}-{time:HHmm}",
+            extension: "png",
+            context: context
+        )
+        assert(name.hasPrefix("\(host)-") && name.hasSuffix(".png"), "{host}-{date}-{time} must frame the name, got \(name)")
     }
 }

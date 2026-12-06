@@ -223,8 +223,29 @@ nonisolated enum ScreenshotFileNaming {
         case "counter": return padded(context.counter, width: count(argument, fallback: 1))
         case "kind": return context.kind.rawValue
         case "ext": return pathExtension
+        case "host": return host()
         default: return nil
         }
+    }
+
+    /// The machine's short host name (`w16`), lowercased with whitespace
+    /// dashed, then through the same sanitising a finished name gets. Backs
+    /// `{host}` so one template names captures per machine. Prefers the
+    /// Sharing-prefs name: `ProcessInfo` follows gethostname, which a VPN
+    /// can override (seen: `connectivity-check.warp-svc` on a machine
+    /// named `w16`). Falls back to `mac` when every source is missing or
+    /// sanitises away.
+    private static func host() -> String {
+        let candidates = [
+            Host.current().localizedName,
+            ProcessInfo.processInfo.hostName.components(separatedBy: ".").first,
+        ].compactMap { $0 }
+        for raw in candidates {
+            let dashed = raw.split(whereSeparator: \.isWhitespace).joined(separator: "-")
+            let cleaned = sanitized(dashed.lowercased())
+            if !cleaned.isEmpty { return cleaned }
+        }
+        return "mac"
     }
 
     private static let hexAlphabet = Array("0123456789abcdef")
@@ -304,6 +325,9 @@ nonisolated enum ScreenshotFileNaming {
         MenuGroup(title: "Capture", items: [
             MenuItem(title: "Screenshot or Recording", token: "{kind}"),
             MenuItem(title: "File extension", token: "{ext}"),
+        ]),
+        MenuGroup(title: "Machine", items: [
+            MenuItem(title: "Host name", token: "{host}"),
         ]),
     ]
 }
